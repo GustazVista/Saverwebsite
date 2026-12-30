@@ -7,28 +7,71 @@
 <style>
   body { font-family: system-ui, sans-serif; max-width: 560px; margin: 60px auto; padding: 0 16px; }
   input { width: 100%; padding: 10px; box-sizing: border-box; font-size: 16px; }
-  button { margin-top: 10px; padding: 10px 18px; font-size: 16px; cursor: pointer; }
+  button { margin: 6px 6px 0 0; padding: 10px 14px; font-size: 15px; cursor: pointer; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  #options { margin-top: 12px; }
   #status { margin-top: 14px; min-height: 1.2em; }
 </style>
 </head>
 <body>
 <h2>Video Downloader</h2>
 <input id="url" type="url" placeholder="Paste an Instagram, YouTube, TikTok... link">
-<button id="go">Download</button>
+<button id="go">Get options</button>
+<div id="options"></div>
 <div id="status"></div>
 <script>
   const $ = id => document.getElementById(id);
+  let currentUrl = "";
+  let maxMb = 100;
 
-  $("go").onclick = async () => {
+  const mb = bytes => (bytes / 1048576).toFixed(1) + " MB";
+
+  function setBusy(busy) {
+    $("go").disabled = busy;
+    document.querySelectorAll("#options button").forEach(b => {
+      b.disabled = busy || b.dataset.tooBig === "1";
+    });
+  }
+
+  async function getOptions() {
     const url = $("url").value.trim();
     if (!url) return;
-    $("go").disabled = true;
+    $("options").innerHTML = "";
+    $("status").textContent = "Checking available qualities...";
+    setBusy(true);
+    try {
+      const res = await fetch("/formats?url=" + encodeURIComponent(url));
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Couldn't read this link.");
+      if (!data.formats.length) throw new Error("No video qualities found.");
+
+      currentUrl = url;
+      maxMb = data.max_mb;
+      data.formats.forEach(f => {
+        const b = document.createElement("button");
+        b.textContent = f.label + (f.size ? " · " + mb(f.size) : " · size unknown");
+        b.dataset.tooBig = f.too_big ? "1" : "0";
+        b.disabled = f.too_big;
+        if (f.too_big) b.title = "Over " + maxMb + " MB";
+        b.onclick = () => download(f.height);
+        $("options").appendChild(b);
+      });
+      $("status").textContent = "Pick a quality.";
+    } catch (e) {
+      $("status").textContent = e.message;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function download(height) {
     $("status").textContent = "Downloading... this can take a minute.";
+    setBusy(true);
     try {
       const res = await fetch("/download", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url })
+        body: JSON.stringify({ url: currentUrl, height })
       });
       if (!res.ok) {
         const err = await res.json();
@@ -46,9 +89,11 @@
     } catch (e) {
       $("status").textContent = e.message;
     } finally {
-      $("go").disabled = false;
+      setBusy(false);
     }
-  };
+  }
+
+  $("go").onclick = getOptions;
 </script>
 </body>
 </html>
